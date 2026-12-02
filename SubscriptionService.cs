@@ -5,17 +5,19 @@ public sealed class SubscriptionService
     private readonly string path;
     private readonly Func<Task<bool>> checkStatus;
     private readonly Func<string> stats;
+    private readonly Func<string> week;
     private readonly Func<long, string, Task> send;
     private HashSet<long> chats;
 
     // Called serially by the polling loop, so updates and broadcasts cannot race.
     public SubscriptionService(string path, long? legacyChatId,
-        Func<Task<bool>> checkStatus, Func<long, string, Task> send, Func<string> stats)
+        Func<Task<bool>> checkStatus, Func<long, string, Task> send, Func<string> stats, Func<string> week)
     {
         this.path = path;
         this.checkStatus = checkStatus;
         this.send = send;
         this.stats = stats;
+        this.week = week;
         if (File.Exists(path))
         {
             chats = JsonSerializer.Deserialize<HashSet<long>>(File.ReadAllText(path))
@@ -48,8 +50,11 @@ public sealed class SubscriptionService
             case "/stats":
                 await send(chatId, stats());
                 break;
+            case "/week":
+                await send(chatId, week());
+                break;
             default:
-                await send(chatId, "Use /start to subscribe, /status to check the house, /stats for the last 30 days, or /stop to unsubscribe.");
+                await send(chatId, "Use /start to subscribe, /status to check the house, /stats for monthly totals, /week for daily totals, or /stop to unsubscribe.");
                 break;
         }
     }

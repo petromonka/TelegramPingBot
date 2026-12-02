@@ -32,7 +32,7 @@ try
         () => PingAddress(internalAddress),
         async (chatId, message) =>
             await botClient.SendMessage(chatId, message, cancellationToken: cancellationToken),
-        () => outageTimer.Stats(DateTimeOffset.UtcNow));
+        () => outageTimer.Stats(DateTimeOffset.UtcNow), () => outageTimer.Week(DateTimeOffset.UtcNow));
 }
 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
 {

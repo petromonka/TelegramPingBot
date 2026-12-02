@@ -11,12 +11,13 @@ Open a private chat with the bot from each Telegram account and press **Start** 
 - `/start`: subscribe and immediately check current status.
 - `/status`: check current status without changing the subscription.
 - `/stats`: see the outage count and total downtime for the last 30 days, including any outage still in progress.
+- `/week`: see daily downtime over the last seven Kyiv calendar days.
 - `/stop`: stop alerts for that chat.
 
 Anyone who can access the bot can subscribe. Telegram subscriptions belong to chats/accounts, not individual phones; phones signed into the same account share the chat. Groups are not supported.
 
 Subscriptions are stored in `subscriptions.json` beside the executable. Keep this file across deployments and ensure the application can write to its directory. On first launch only, an optional `TELEGRAM_CHAT_ID` is imported into the list to preserve the old recipient. After that the saved list is authoritative, including an empty list after everyone unsubscribes. A damaged file causes startup to stop instead of silently losing subscriptions.
 
-Subscribers receive one alert on the first failed monitoring check and one recovery alert with the elapsed time on the first successful check. The bot saves one record per outage in `outages.json` beside the executable. Each record contains a UTC start time and an end time that stays empty until recovery. Keep this file across deployments. Monitoring removes completed outages one year after recovery. The `/stats` command covers the most recent 30 days. If the bot restarts during an outage, it measures through the gap until it next observes recovery.
+Subscribers receive one alert after two consecutive failed checks, timed from the first failure and one recovery alert with the elapsed time on the first successful check. The bot saves one record per outage in `outages.json` beside the executable. Each record contains a UTC start time and an end time that stays empty until recovery. Keep this file across deployments. Monitoring removes completed outages one year after recovery. The `/stats` command covers the most recent 30 days. Daily reports use Kyiv time. Monitoring checkpoints are saved about once a minute in `coverage.json`. Pauses longer than 90 seconds are reported as missing coverage and excluded from observed downtime. After a restart, the beginning of a gap is estimated from the last saved checkpoint. Gap records expire after one year. Gaps before this tracking was installed cannot be reconstructed.
 
 Run the offline regression checks with `dotnet run --project tests/TelegramPingBot.Tests.csproj`. They use temporary storage and simulated message delivery, without contacting Telegram.
