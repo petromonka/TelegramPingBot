@@ -1,5 +1,7 @@
 # TelegramPingBot
 
+In a private chat, the bot shows Ukrainian buttons for current status, today's timeline (`/today`), weekly totals and monthly statistics. The status reply includes the Kyiv time of the fresh ping and any monitoring gap that ended within the last hour. The timeline lists up to 60 recent intervals today. Loss alerts include the time since the last recovery when that entire period was observed during the current run.
+
 Build and run with the .NET 11 SDK. A framework-dependent deployment requires the .NET 11 runtime. When upgrading from .NET 9 with `dotnet run`, copy the existing `subscriptions.json` from the old `net9.0` output directory to the matching `net11.0` directory before starting the bot.
 
 Monitors the house device at `192.168.3.21` and alerts subscribed Telegram accounts when it cannot be pinged. An unreachable device can indicate a power outage or a network problem.

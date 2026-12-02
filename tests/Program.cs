@@ -23,7 +23,7 @@ try
     var timer = new OutageTimer(historyPath);
     var start = DateTimeOffset.UnixEpoch;
     SubscriptionService Open(long? legacy = null) =>
-        new(path, legacy, () => Task.FromResult(reachable), Send, () => timer.Stats(start.AddMinutes(81)), () => timer.Week(start.AddMinutes(81)));
+        new(path, legacy, () => Task.FromResult(timer.Status(reachable, start)), Send, () => timer.Stats(start.AddMinutes(81)), () => timer.Week(start.AddMinutes(81)), () => timer.Today(start.AddMinutes(81)));
     void Check(bool condition, string name)
     {
         if (!condition) throw new Exception("FAIL: " + name);
@@ -33,7 +33,7 @@ try
     Check(timer.Observe(true, start) is null, "healthy startup is quiet");
     Check(timer.Observe(false, start.AddSeconds(1)) is null && timer.Observe(true, start.AddSeconds(2)) is null, "isolated failure is quiet");
     timer.Observe(false, start.AddSeconds(3));
-    Check(timer.Observe(false, start.AddSeconds(8))!.Contains("unreachable"), "second missed check confirms outage");
+    Check(timer.Observe(false, start.AddSeconds(8))!.Contains("не відповідає"), "second missed check confirms outage");
     timer = new OutageTimer(historyPath);
     for (int minute = 1; minute < 72; minute++) timer.Observe(false, start.AddMinutes(minute));
     Check(timer.Observe(false, start.AddMinutes(71).AddSeconds(5)) is null, "ongoing outage stays quiet after restart");
@@ -67,8 +67,23 @@ try
     var recovery = second.Observe(true, midnight.AddMinutes(61));
     Check(recovery!.Contains("Observed outage: 2 min") && recovery.Contains("Monitoring gap: 1 h 0 min"), "restart gap excluded from recovery");
     Check(second.Stats(midnight.AddMinutes(61)).Contains("Немає даних: 1 год 0 хв"), "monthly report identifies missing coverage");
+    var timeline = second.Today(midnight.AddMinutes(61));
+    Check(timeline.Contains("00:00–00:01 · без світла") && timeline.Contains("00:01–01:01 · немає даних"), "timeline splits outage at midnight and excludes missing coverage");
+    Check(second.Status(true, midnight.AddMinutes(61)).Contains("перевірено о 01:01") && second.Status(true, midnight.AddMinutes(61)).Contains("00:01–01:01"), "fresh status shows Kyiv time and recent gap");
+    second.Observe(false, midnight.AddMinutes(62));
+    Check(second.Observe(false, midnight.AddMinutes(62).AddSeconds(5))!.Contains("світло було 1 хв"), "outage includes continuously observed powered interval");
+    second.Observe(true, midnight.AddMinutes(63));
+    second.Observe(false, midnight.AddMinutes(80));
+    Check(!second.Observe(false, midnight.AddMinutes(80).AddSeconds(5))!.Contains("світло було"), "unknown period suppresses powered interval");
+    foreach (var (button, command) in new[] { (SubscriptionService.StatusButton, "/status"), (SubscriptionService.TodayButton, "/today"), (SubscriptionService.WeekButton, "/week"), (SubscriptionService.MonthButton, "/stats") })
+    {
+        await service.HandleCommand(30, command);
+        var expected = messages.Last();
+        await service.HandleCommand(30, button);
+        Check(messages.Last() == expected, $"{button} matches {command}");
+    }
     await service.HandleCommand(20, "/start");
-    Check(messages.Last().Chat == 20 && messages.Last().Text.Contains("reachable"), "start replies with current status");
+    Check(messages.Last().Chat == 20 && messages.Last().Text.Contains("Світло є"), "start replies with current status");
     await service.HandleCommand(20, "/start");
     messages.Clear();
     await service.Broadcast("outage");
@@ -86,7 +101,7 @@ try
 
     reachable = false;
     await service.HandleCommand(30, "/status");
-    Check(messages.Last().Chat == 30 && messages.Last().Text.Contains("unreachable"), "status reports failed ping");
+    Check(messages.Last().Chat == 30 && messages.Last().Text.Contains("не відповідає"), "status reports failed ping");
     messages.Clear();
     await service.Broadcast("outage");
     Check(messages.Single().Chat == 20, "status does not subscribe");

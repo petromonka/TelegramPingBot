@@ -4,6 +4,7 @@ internal sealed class OutageTimer(string path)
 {
     private sealed record Outage(DateTimeOffset Start, DateTimeOffset? End);
     private DateTimeOffset? firstMiss;
+    private DateTimeOffset? observedRecovery;
     private readonly Coverage coverage = new(Path.Combine(Path.GetDirectoryName(path)!, "coverage.json"));
     private static readonly TimeZoneInfo Kyiv = TimeZoneInfo.FindSystemTimeZoneById("Europe/Kyiv");
 
@@ -29,11 +30,15 @@ internal sealed class OutageTimer(string path)
         {
             updated.Add(new Outage(firstMiss!.Value, null));
             firstMiss = null;
-            message = "⚠️ The house device is unreachable. Possible power outage.";
+            var lostAt = updated[^1].Start;
+            message = $"🔴 Пристрій не відповідає з {Clock(lostAt)}. Можливе відключення світла.";
+            if (observedRecovery is { } since && coverage.Unknown(since, now) == TimeSpan.Zero)
+                message += $" Перед цим світло було {UADuration(lostAt - since)}.";
         }
         else if (reachable && ongoing)
         {
             updated[^1] = latest! with { End = now };
+            observedRecovery = now;
             var unknown = coverage.Unknown(latest.Start, now);
             message = $"✅ The house device is reachable again. Observed outage: {Duration(now - latest.Start - unknown)}.";
             if (unknown > TimeSpan.Zero) message += $" Monitoring gap: {Duration(unknown)}.";
@@ -47,6 +52,46 @@ internal sealed class OutageTimer(string path)
 
     private static DateTimeOffset Midnight(DateTime localDate) =>
         TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(localDate, DateTimeKind.Unspecified), Kyiv);
+
+    private static string Clock(DateTimeOffset instant) => TimeZoneInfo.ConvertTime(instant, Kyiv).ToString("HH:mm");
+
+    public string Status(bool reachable, DateTimeOffset now)
+    {
+        string result = (reachable ? "🟢 Світло є" : "🔴 Пристрій не відповідає") + $" · перевірено о {Clock(now)} (Київ).";
+        if (coverage.Gaps.LastOrDefault() is { } gap && now - gap.End < TimeSpan.FromHours(1))
+            result += $"\nОстання перерва моніторингу: {Clock(gap.Start)}–{Clock(gap.End)}.";
+        return result;
+    }
+
+    public string Today(DateTimeOffset now)
+    {
+        var date = TimeZoneInfo.ConvertTime(now, Kyiv).Date;
+        var midnight = Midnight(date);
+        var events = new List<(DateTimeOffset Start, string Text)>();
+        void Add(DateTimeOffset from, DateTimeOffset to, string label, bool ongoing = false)
+        {
+            if (to <= from) return;
+            events.Add((from, $"{Clock(from)}–{(ongoing ? "зараз" : Clock(to))} · {label} · {UADuration(to - from)}"));
+        }
+        var gaps = coverage.Gaps.Where(g => g.End > midnight && g.Start < now).ToList();
+        foreach (var gap in gaps)
+            Add(gap.Start < midnight ? midnight : gap.Start, gap.End > now ? now : gap.End, "немає даних");
+        foreach (var outage in history.Where(o => o.End is null || o.End > midnight))
+        {
+            var from = outage.Start < midnight ? midnight : outage.Start;
+            var to = outage.End ?? now;
+            foreach (var gap in gaps.Where(g => g.End > from && g.Start < to))
+            {
+                Add(from, gap.Start, "без світла");
+                from = gap.End;
+            }
+            Add(from, to, "без світла", outage.End is null);
+        }
+        var lines = events.OrderBy(e => e.Start).Select(e => e.Text).ToList();
+        if (lines.Count == 0) lines.Add("Відключень і перерв моніторингу не зафіксовано.");
+        if (lines.Count > 60) lines = ["Показано останні 60 проміжків.", .. lines.TakeLast(60)];
+        return $"Сьогодні, {date:dd.MM} (Київ)\n" + string.Join("\n", lines);
+    }
 
     private (int Count, TimeSpan Total, TimeSpan Longest) Summary(DateTimeOffset from, DateTimeOffset to)
     {
