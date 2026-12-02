@@ -1,5 +1,6 @@
 using System.Net.NetworkInformation;
 using Telegram.Bot;
+using Telegram.Bot.Types.ReplyMarkups;
 using Telegram.Bot.Types.Enums;
 
 const string internalAddress = "192.168.3.21";
@@ -28,11 +29,16 @@ OutageTimer outageTimer;
 try
 {
     outageTimer = new OutageTimer(Path.Combine(AppContext.BaseDirectory, "outages.json"));
+    var keyboard = new ReplyKeyboardMarkup(new KeyboardButton[][] {
+        [SubscriptionService.StatusButton, SubscriptionService.TodayButton],
+        [SubscriptionService.WeekButton, SubscriptionService.MonthButton]
+    }) { ResizeKeyboard = true, IsPersistent = true };
     subscriptions = new SubscriptionService(subscriptionsPath, legacyChatId,
-        () => PingAddress(internalAddress),
+        async () => outageTimer.Status(await PingAddress(internalAddress), DateTimeOffset.UtcNow),
         async (chatId, message) =>
-            await botClient.SendMessage(chatId, message, cancellationToken: cancellationToken),
-        () => outageTimer.Stats(DateTimeOffset.UtcNow), () => outageTimer.Week(DateTimeOffset.UtcNow));
+            await botClient.SendMessage(chatId, message, replyMarkup: keyboard, cancellationToken: cancellationToken),
+        () => outageTimer.Stats(DateTimeOffset.UtcNow), () => outageTimer.Week(DateTimeOffset.UtcNow),
+        () => outageTimer.Today(DateTimeOffset.UtcNow));
 }
 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
 {

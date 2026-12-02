@@ -3,7 +3,12 @@ using System.Text.Json;
 public sealed class SubscriptionService
 {
     private readonly string path;
-    private readonly Func<Task<bool>> checkStatus;
+    public const string StatusButton = "💡 Чи є світло?";
+    public const string TodayButton = "🕒 Сьогодні";
+    public const string WeekButton = "📅 За тиждень";
+    public const string MonthButton = "📊 За місяць";
+    private readonly Func<Task<string>> checkStatus;
+    private readonly Func<string> today;
     private readonly Func<string> stats;
     private readonly Func<string> week;
     private readonly Func<long, string, Task> send;
@@ -11,13 +16,14 @@ public sealed class SubscriptionService
 
     // Called serially by the polling loop, so updates and broadcasts cannot race.
     public SubscriptionService(string path, long? legacyChatId,
-        Func<Task<bool>> checkStatus, Func<long, string, Task> send, Func<string> stats, Func<string> week)
+        Func<Task<string>> checkStatus, Func<long, string, Task> send, Func<string> stats, Func<string> week, Func<string> today)
     {
         this.path = path;
         this.checkStatus = checkStatus;
         this.send = send;
         this.stats = stats;
         this.week = week;
+        this.today = today;
         if (File.Exists(path))
         {
             chats = JsonSerializer.Deserialize<HashSet<long>>(File.ReadAllText(path))
@@ -32,20 +38,30 @@ public sealed class SubscriptionService
 
     public async Task HandleCommand(long chatId, string text)
     {
-        var command = text.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .FirstOrDefault()?.Split('@')[0].ToLowerInvariant();
+        var command = text.Trim() switch
+        {
+            StatusButton => "/status",
+            TodayButton => "/today",
+            WeekButton => "/week",
+            MonthButton => "/stats",
+            var input => input.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault()?.Split('@')[0].ToLowerInvariant()
+        };
         switch (command)
         {
             case "/start":
                 ChangeSubscription(chatId, subscribe: true);
-                await send(chatId, "Subscribed to house alerts.\n" + await Status());
+                await send(chatId, "Сповіщення увімкнено.\n" + await checkStatus());
                 break;
             case "/stop":
                 ChangeSubscription(chatId, subscribe: false);
-                await send(chatId, "Unsubscribed. Send /start to receive alerts again.");
+                await send(chatId, "Сповіщення вимкнено. Щоб увімкнути знову, надішли /start.");
                 break;
             case "/status":
-                await send(chatId, await Status());
+                await send(chatId, await checkStatus());
+                break;
+            case "/today":
+                await send(chatId, today());
                 break;
             case "/stats":
                 await send(chatId, stats());
@@ -54,7 +70,7 @@ public sealed class SubscriptionService
                 await send(chatId, week());
                 break;
             default:
-                await send(chatId, "Use /start to subscribe, /status to check the house, /stats for monthly totals, /week for daily totals, or /stop to unsubscribe.");
+                await send(chatId, "Обери кнопку нижче. Команди: /status, /today, /week, /stats. Сповіщення: /start або /stop.");
                 break;
         }
     }
@@ -71,10 +87,6 @@ public sealed class SubscriptionService
             }
         }
     }
-
-    private async Task<string> Status() => await checkStatus()
-        ? "✅ The house device is reachable."
-        : "⚠️ The house device is unreachable (power or network may be down).";
 
     private void ChangeSubscription(long chatId, bool subscribe)
     {
