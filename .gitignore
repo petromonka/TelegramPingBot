@@ -8,6 +8,8 @@ subscriptions.json
 subscriptions.json.tmp
 outages.json
 outages.json.tmp
+coverage.json
+coverage.json.tmp
 *.rsuser
 *.suo
 *.user

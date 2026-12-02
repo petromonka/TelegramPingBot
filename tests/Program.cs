@@ -23,7 +23,7 @@ try
     var timer = new OutageTimer(historyPath);
     var start = DateTimeOffset.UnixEpoch;
     SubscriptionService Open(long? legacy = null) =>
-        new(path, legacy, () => Task.FromResult(reachable), Send, () => timer.Stats(start.AddMinutes(81)));
+        new(path, legacy, () => Task.FromResult(reachable), Send, () => timer.Stats(start.AddMinutes(81)), () => timer.Week(start.AddMinutes(81)));
     void Check(bool condition, string name)
     {
         if (!condition) throw new Exception("FAIL: " + name);
@@ -31,24 +31,42 @@ try
     }
 
     Check(timer.Observe(true, start) is null, "healthy startup is quiet");
-    Check(timer.Observe(false, start)!.Contains("unreachable"), "first missed check opens outage");
+    Check(timer.Observe(false, start.AddSeconds(1)) is null && timer.Observe(true, start.AddSeconds(2)) is null, "isolated failure is quiet");
+    timer.Observe(false, start.AddSeconds(3));
+    Check(timer.Observe(false, start.AddSeconds(8))!.Contains("unreachable"), "second missed check confirms outage");
     timer = new OutageTimer(historyPath);
-    Check(timer.Observe(false, start.AddMinutes(32)) is null, "ongoing outage stays quiet after restart");
-    Check(timer.Stats(start.AddMinutes(32)).Contains("Current outage: 32 min"), "ongoing outage counted on demand");
-    Check(timer.Observe(true, start.AddMinutes(72))!.Contains("1 h 12 min"), "recovery reports full observed outage");
+    for (int minute = 1; minute < 72; minute++) timer.Observe(false, start.AddMinutes(minute));
+    Check(timer.Observe(false, start.AddMinutes(71).AddSeconds(5)) is null, "ongoing outage stays quiet after restart");
+    Check(timer.Stats(start.AddMinutes(72)).Contains("Триває відключення: 1 год 11 хв"), "ongoing outage counted on demand");
+    Check(timer.Observe(true, start.AddMinutes(72).AddSeconds(3))!.Contains("1 h 12 min"), "recovery counts from first missed check");
     Check(timer.Observe(true, start.AddMinutes(73)) is null, "recovery is announced once");
     timer.Observe(false, start.AddMinutes(80));
+    timer.Observe(false, start.AddMinutes(80).AddSeconds(5));
     Check(timer.Observe(true, start.AddMinutes(81))!.Contains("1 min"), "next outage has its own timer");
 
     var service = Open(10);
     await service.HandleCommand(30, "/stats");
-    Check(messages.Last().Chat == 30 && messages.Last().Text.Contains("1 h 13 min"), "stats command sums both outages");
-    Check(timer.Stats(start.AddDays(30).AddMinutes(70)).Contains("Total downtime: 3 min"), "window clips partially overlapping outages");
+    Check(messages.Last().Chat == 30 && messages.Last().Text.Contains("1 год 13 хв"), "stats command sums both outages");
+    await service.HandleCommand(30, "/week");
+    Check(messages.Last().Text.Split('\n').Length == 8 && messages.Last().Text.Contains("немає даних"), "week shows seven days and gap");
     timer.Observe(true, start.AddDays(31));
     Check(JsonDocument.Parse(File.ReadAllText(historyPath)).RootElement.GetArrayLength() == 2, "history survives the monthly reporting window");
-    Check(timer.Stats(start.AddDays(31)).StartsWith("No recorded outages"), "older history excluded from monthly stats");
+    Check(timer.Stats(start.AddDays(31)).Contains("За 30 днів: відключень — 0"), "older history excluded from monthly stats");
     timer.Observe(true, start.AddYears(1).AddMinutes(81));
     Check(File.ReadAllText(historyPath) == "[]", "expired history removed from disk");
+    var subdir = Directory.CreateDirectory(Path.Combine(directory, "midnight"));
+    var secondPath = Path.Combine(subdir.FullName, "outages.json");
+    var midnight = new DateTimeOffset(2026, 12, 1, 22, 0, 0, TimeSpan.Zero);
+    var second = new OutageTimer(secondPath);
+    second.Observe(false, midnight.AddMinutes(-1));
+    second.Observe(false, midnight.AddSeconds(-55));
+    second.Observe(false, midnight);
+    second.Observe(false, midnight.AddMinutes(1));
+    Check(second.Week(midnight.AddMinutes(1)).Contains("01.12 — 1 хв\n02.12 — 1 хв"), "outage splits at Kyiv midnight");
+    second = new OutageTimer(secondPath);
+    var recovery = second.Observe(true, midnight.AddMinutes(61));
+    Check(recovery!.Contains("Observed outage: 2 min") && recovery.Contains("Monitoring gap: 1 h 0 min"), "restart gap excluded from recovery");
+    Check(second.Stats(midnight.AddMinutes(61)).Contains("Немає даних: 1 год 0 хв"), "monthly report identifies missing coverage");
     await service.HandleCommand(20, "/start");
     Check(messages.Last().Chat == 20 && messages.Last().Text.Contains("reachable"), "start replies with current status");
     await service.HandleCommand(20, "/start");
