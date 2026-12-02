@@ -6,6 +6,8 @@
 # User-specific files
 subscriptions.json
 subscriptions.json.tmp
+outages.json
+outages.json.tmp
 *.rsuser
 *.suo
 *.user

@@ -24,16 +24,19 @@ long? legacyChatId = long.TryParse(Environment.GetEnvironmentVariable("TELEGRAM_
     && id != 0 ? id : null;
 string subscriptionsPath = Path.Combine(AppContext.BaseDirectory, "subscriptions.json");
 SubscriptionService subscriptions;
+OutageTimer outageTimer;
 try
 {
+    outageTimer = new OutageTimer(Path.Combine(AppContext.BaseDirectory, "outages.json"));
     subscriptions = new SubscriptionService(subscriptionsPath, legacyChatId,
         () => PingAddress(internalAddress),
         async (chatId, message) =>
-            await botClient.SendMessage(chatId, message, cancellationToken: cancellationToken));
+            await botClient.SendMessage(chatId, message, cancellationToken: cancellationToken),
+        () => outageTimer.Stats(DateTimeOffset.UtcNow));
 }
 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
 {
-    Console.Error.WriteLine($"Cannot load or save subscriptions at {subscriptionsPath}: {exception.Message}");
+    Console.Error.WriteLine($"Cannot load bot data from {AppContext.BaseDirectory}: {exception.Message}");
     return;
 }
 
@@ -76,9 +79,10 @@ try
         if (DateTime.UtcNow >= nextCheck)
         {
             bool isAlive = await PingAddress(internalAddress);
-            if (!isAlive)
-                await subscriptions.Broadcast($"⚠️ Service at {internalAddress} is unreachable!", cancellationToken);
-            else
+            var notification = outageTimer.Observe(isAlive, DateTimeOffset.UtcNow);
+            if (notification is not null)
+                await subscriptions.Broadcast(notification, cancellationToken);
+            else if (isAlive)
                 Console.WriteLine($"{DateTime.Now}: {internalAddress} is reachable.");
             nextCheck = DateTime.UtcNow.AddSeconds(checkIntervalSeconds);
         }
