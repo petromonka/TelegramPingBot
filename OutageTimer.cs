@@ -115,6 +115,16 @@ internal sealed class OutageTimer(string path)
         : span.TotalMinutes < 1 ? "менше хвилини"
         : span.TotalHours < 1 ? $"{span.Minutes} хв" : $"{(long)span.TotalHours} год {span.Minutes} хв";
 
+    public string Total(DateTimeOffset now)
+    {
+        var summary = Summary(now.AddYears(-1), now);
+        var total = summary.Total;
+        string duration = total.Days > 0
+            ? $"{total.Days} д. {total.Hours} год {total.Minutes} хв"
+            : UADuration(total);
+        return $"⏱ Загалом без світла: {duration}\nЗа збереженими даними за останній рік. Відключень: {summary.Count}.";
+    }
+
     public string Stats(DateTimeOffset now)
     {
         var today = TimeZoneInfo.ConvertTime(now, Kyiv).Date;

@@ -31,14 +31,15 @@ try
     outageTimer = new OutageTimer(Path.Combine(AppContext.BaseDirectory, "outages.json"));
     var keyboard = new ReplyKeyboardMarkup(new KeyboardButton[][] {
         [SubscriptionService.StatusButton, SubscriptionService.TodayButton],
-        [SubscriptionService.WeekButton, SubscriptionService.MonthButton]
+        [SubscriptionService.WeekButton, SubscriptionService.MonthButton],
+        [SubscriptionService.TotalButton]
     }) { ResizeKeyboard = true, IsPersistent = true };
     subscriptions = new SubscriptionService(subscriptionsPath, legacyChatId,
         async () => outageTimer.Status(await PingAddress(internalAddress), DateTimeOffset.UtcNow),
         async (chatId, message) =>
             await botClient.SendMessage(chatId, message, replyMarkup: keyboard, cancellationToken: cancellationToken),
         () => outageTimer.Stats(DateTimeOffset.UtcNow), () => outageTimer.Week(DateTimeOffset.UtcNow),
-        () => outageTimer.Today(DateTimeOffset.UtcNow));
+        () => outageTimer.Today(DateTimeOffset.UtcNow), () => outageTimer.Total(DateTimeOffset.UtcNow));
 }
 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
 {
