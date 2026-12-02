@@ -23,7 +23,7 @@ try
     var timer = new OutageTimer(historyPath);
     var start = DateTimeOffset.UnixEpoch;
     SubscriptionService Open(long? legacy = null) =>
-        new(path, legacy, () => Task.FromResult(timer.Status(reachable, start)), Send, () => timer.Stats(start.AddMinutes(81)), () => timer.Week(start.AddMinutes(81)), () => timer.Today(start.AddMinutes(81)));
+        new(path, legacy, () => Task.FromResult(timer.Status(reachable, start)), Send, () => timer.Stats(start.AddMinutes(81)), () => timer.Week(start.AddMinutes(81)), () => timer.Today(start.AddMinutes(81)), () => timer.Total(start.AddMinutes(81)));
     void Check(bool condition, string name)
     {
         if (!condition) throw new Exception("FAIL: " + name);
@@ -45,6 +45,9 @@ try
     Check(timer.Observe(true, start.AddMinutes(81))!.Contains("1 min"), "next outage has its own timer");
 
     var service = Open(10);
+    await service.HandleCommand(30, SubscriptionService.TotalButton);
+    Check(messages.Last().Text.Contains("1 год 13 хв") && messages.Last().Text.Contains("Відключень: 2"), "total button sums stored outages");
+    Check(timer.Total(start.AddYears(1).AddMinutes(80)).Contains("1 хв"), "annual total clips to the retained year");
     await service.HandleCommand(30, "/stats");
     Check(messages.Last().Chat == 30 && messages.Last().Text.Contains("1 год 13 хв"), "stats command sums both outages");
     await service.HandleCommand(30, "/week");
@@ -67,6 +70,7 @@ try
     var recovery = second.Observe(true, midnight.AddMinutes(61));
     Check(recovery!.Contains("Observed outage: 2 min") && recovery.Contains("Monitoring gap: 1 h 0 min"), "restart gap excluded from recovery");
     Check(second.Stats(midnight.AddMinutes(61)).Contains("Немає даних: 1 год 0 хв"), "monthly report identifies missing coverage");
+    Check(second.Total(midnight.AddMinutes(61)).Contains("2 хв"), "annual total excludes monitoring gap");
     var timeline = second.Today(midnight.AddMinutes(61));
     Check(timeline.Contains("00:00–00:01 · без світла") && timeline.Contains("00:01–01:01 · немає даних"), "timeline splits outage at midnight and excludes missing coverage");
     Check(second.Status(true, midnight.AddMinutes(61)).Contains("перевірено о 01:01") && second.Status(true, midnight.AddMinutes(61)).Contains("00:01–01:01"), "fresh status shows Kyiv time and recent gap");

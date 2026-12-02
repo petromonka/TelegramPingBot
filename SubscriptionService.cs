@@ -7,6 +7,8 @@ public sealed class SubscriptionService
     public const string TodayButton = "🕒 Сьогодні";
     public const string WeekButton = "📅 За тиждень";
     public const string MonthButton = "📊 За місяць";
+    public const string TotalButton = "⏱ Загалом без світла";
+    private readonly Func<string> total;
     private readonly Func<Task<string>> checkStatus;
     private readonly Func<string> today;
     private readonly Func<string> stats;
@@ -16,7 +18,7 @@ public sealed class SubscriptionService
 
     // Called serially by the polling loop, so updates and broadcasts cannot race.
     public SubscriptionService(string path, long? legacyChatId,
-        Func<Task<string>> checkStatus, Func<long, string, Task> send, Func<string> stats, Func<string> week, Func<string> today)
+        Func<Task<string>> checkStatus, Func<long, string, Task> send, Func<string> stats, Func<string> week, Func<string> today, Func<string> total)
     {
         this.path = path;
         this.checkStatus = checkStatus;
@@ -24,6 +26,7 @@ public sealed class SubscriptionService
         this.stats = stats;
         this.week = week;
         this.today = today;
+        this.total = total;
         if (File.Exists(path))
         {
             chats = JsonSerializer.Deserialize<HashSet<long>>(File.ReadAllText(path))
@@ -44,6 +47,7 @@ public sealed class SubscriptionService
             TodayButton => "/today",
             WeekButton => "/week",
             MonthButton => "/stats",
+            TotalButton => "/total",
             var input => input.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                 .FirstOrDefault()?.Split('@')[0].ToLowerInvariant()
         };
@@ -66,11 +70,14 @@ public sealed class SubscriptionService
             case "/stats":
                 await send(chatId, stats());
                 break;
+            case "/total":
+                await send(chatId, total());
+                break;
             case "/week":
                 await send(chatId, week());
                 break;
             default:
-                await send(chatId, "Обери кнопку нижче. Команди: /status, /today, /week, /stats. Сповіщення: /start або /stop.");
+                await send(chatId, "Обери кнопку нижче. Команди: /status, /today, /week, /stats, /total. Сповіщення: /start або /stop.");
                 break;
         }
     }
