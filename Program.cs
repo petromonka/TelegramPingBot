@@ -3,15 +3,19 @@ using Telegram.Bot;
 using Telegram.Bot.Types.ReplyMarkups;
 using Telegram.Bot.Types.Enums;
 
-const string internalAddress = "192.168.3.21";
 const int checkIntervalSeconds = 5;
-string? telegramToken = Environment.GetEnvironmentVariable("TELEGRAM_BOT_TOKEN");
-
-if (string.IsNullOrWhiteSpace(telegramToken))
+BotSettings settings;
+try
 {
-    Console.Error.WriteLine("Set the TELEGRAM_BOT_TOKEN environment variable.");
+    settings = BotSettings.Load(Environment.CurrentDirectory);
+}
+catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
+{
+    Console.Error.WriteLine($"Configuration error: {ex.Message}");
+    Environment.ExitCode = 1;
     return;
 }
+var internalAddress = settings.Address;
 
 using var shutdown = new CancellationTokenSource();
 Console.CancelKeyPress += (_, args) =>
@@ -20,7 +24,7 @@ Console.CancelKeyPress += (_, args) =>
     shutdown.Cancel();
 };
 var cancellationToken = shutdown.Token;
-var botClient = new TelegramBotClient(telegramToken);
+var botClient = new TelegramBotClient(settings.Token);
 long? legacyChatId = long.TryParse(Environment.GetEnvironmentVariable("TELEGRAM_CHAT_ID"), out long id)
     && id != 0 ? id : null;
 string subscriptionsPath = Path.Combine(AppContext.BaseDirectory, "subscriptions.json");
@@ -100,7 +104,7 @@ catch (OperationCanceledException) when (cancellationToken.IsCancellationRequest
     Console.WriteLine("Monitor stopped.");
 }
 
-static async Task<bool> PingAddress(string address)
+static async Task<bool> PingAddress(System.Net.IPAddress address)
 {
     try
     {
