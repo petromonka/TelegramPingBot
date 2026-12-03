@@ -4,9 +4,16 @@ In a private chat, the bot shows Ukrainian buttons for current status, today's t
 
 Build and run with the .NET 11 SDK. A framework-dependent deployment requires the .NET 11 runtime. When upgrading from .NET 9 with `dotnet run`, copy the existing `subscriptions.json` from the old `net9.0` output directory to the matching `net11.0` directory before starting the bot.
 
-Monitors the house device at `192.168.3.21` and alerts subscribed Telegram accounts when it cannot be pinged. An unreachable device can indicate a power outage or a network problem.
+### Як запустити власного бота
 
-Set `TELEGRAM_BOT_TOKEN` and run `dotnet run --project TelegramPingBot.csproj` on a computer that can reach that address. Keep one instance running per bot token; command polling requires that the bot has no webhook configured.
+1. Створи власного бота командою `/newbot` у Telegram-чаті з `@BotFather` та скопіюй токен.
+2. У папці проєкту скопіюй `.env.example` у `.env`: `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`).
+3. У `.env` вкажи токен у `TELEGRAM_BOT_TOKEN` та IP свого пристрою в `MONITOR_IP`. Перевір командою `ping`, що пристрій відповідає з комп’ютера, де працюватиме бот.
+4. З тієї ж папки виконай `dotnet run --project TelegramPingBot.csproj`. Відкрий свого бота в Telegram і надішли `/start`.
+
+Бот читає `.env` з робочої папки при запуску. Після зміни файлу перезапусти процес. Для systemd вкажи цю папку в `WorkingDirectory`. Системні змінні мають пріоритет. Для старих інсталяцій без `.env` і без `MONITOR_IP` зберігається попередня адреса `192.168.3.21`. Git ігнорує локальний `.env`.
+
+Keep one instance running per bot token. Command polling requires that the bot has no webhook configured. An unreachable device can indicate a power outage or a network problem.
 
 Open a private chat with the bot from each Telegram account and press **Start** or send `/start`:
 
