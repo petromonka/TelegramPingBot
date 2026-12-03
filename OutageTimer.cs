@@ -117,12 +117,31 @@ internal sealed class OutageTimer(string path)
 
     public string Total(DateTimeOffset now)
     {
-        var summary = Summary(now.AddYears(-1), now);
+        var cutoff = now.AddYears(-1);
+        var summary = Summary(cutoff, now);
         var total = summary.Total;
         string duration = total.Days > 0
             ? $"{total.Days} д. {total.Hours} год {total.Minutes} хв"
             : UADuration(total);
-        return $"⏱ Загалом без світла: {duration}\nЗа збереженими даними за останній рік. Відключень: {summary.Count}.";
+        var lines = new List<string> {
+            $"⏱ Загалом без світла: {duration}",
+            $"За збереженими даними за останній рік. Відключень: {summary.Count}.",
+            "", "За місяцями (Київ):"
+        };
+        var local = TimeZoneInfo.ConvertTime(now, Kyiv);
+        var month = new DateTime(local.Year, local.Month, 1);
+        var end = now;
+        var ukrainian = System.Globalization.CultureInfo.GetCultureInfo("uk-UA");
+        while (end > cutoff)
+        {
+            var start = Midnight(month);
+            var from = start < cutoff ? cutoff : start;
+            if (from < end)
+                lines.Add($"{month.ToString("MMMM yyyy", ukrainian)} — {UADuration(Summary(from, end).Total)}");
+            end = start;
+            month = month.AddMonths(-1);
+        }
+        return string.Join("\n", lines);
     }
 
     public string Stats(DateTimeOffset now)
