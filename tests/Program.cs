@@ -38,11 +38,11 @@ try
     for (int minute = 1; minute < 72; minute++) timer.Observe(false, start.AddMinutes(minute));
     Check(timer.Observe(false, start.AddMinutes(71).AddSeconds(5)) is null, "ongoing outage stays quiet after restart");
     Check(timer.Stats(start.AddMinutes(72)).Contains("Триває відключення: 1 год 11 хв"), "ongoing outage counted on demand");
-    Check(timer.Observe(true, start.AddMinutes(72).AddSeconds(3))!.Contains("1 h 12 min"), "recovery counts from first missed check");
+    Check(timer.Observe(true, start.AddMinutes(72).AddSeconds(3)) == "✅ Світло повернулося. Без світла: 1 год 12 хв.", "recovery is in Ukrainian and counts from first missed check");
     Check(timer.Observe(true, start.AddMinutes(73)) is null, "recovery is announced once");
     timer.Observe(false, start.AddMinutes(80));
     timer.Observe(false, start.AddMinutes(80).AddSeconds(5));
-    Check(timer.Observe(true, start.AddMinutes(81))!.Contains("1 min"), "next outage has its own timer");
+    Check(timer.Observe(true, start.AddMinutes(81))!.Contains("1 хв"), "next outage has its own timer");
 
     var service = Open(10);
     await service.HandleCommand(30, SubscriptionService.TotalButton);
@@ -68,7 +68,7 @@ try
     Check(second.Week(midnight.AddMinutes(1)).Contains("01.12 — 1 хв\n02.12 — 1 хв"), "outage splits at Kyiv midnight");
     second = new OutageTimer(secondPath);
     var recovery = second.Observe(true, midnight.AddMinutes(61));
-    Check(recovery!.Contains("Observed outage: 2 min") && recovery.Contains("Monitoring gap: 1 h 0 min"), "restart gap excluded from recovery");
+    Check(recovery!.Contains("Без світла: 2 хв") && recovery.Contains("Перерва в моніторингу: 1 год 0 хв"), "restart gap excluded from recovery");
     Check(second.Stats(midnight.AddMinutes(61)).Contains("Немає даних: 1 год 0 хв"), "monthly report identifies missing coverage");
     Check(second.Total(midnight.AddMinutes(61)).Contains("2 хв"), "annual total excludes monitoring gap");
     var monthBoundary = new DateTimeOffset(2027, 1, 31, 22, 0, 0, TimeSpan.Zero);
