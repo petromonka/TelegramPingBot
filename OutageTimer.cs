@@ -46,8 +46,8 @@ internal sealed class OutageTimer(string path)
             updated[^1] = latest! with { End = now };
             observedRecovery = now;
             var unknown = coverage.Unknown(latest.Start, now);
-            message = $"✅ The house device is reachable again. Observed outage: {Duration(now - latest.Start - unknown)}.";
-            if (unknown > TimeSpan.Zero) message += $" Monitoring gap: {Duration(unknown)}.";
+            message = $"✅ Світло повернулося. Без світла: {UADuration(now - latest.Start - unknown)}.";
+            if (unknown > TimeSpan.Zero) message += $" Перерва в моніторингу: {UADuration(unknown)}.";
         }
 
         File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(updated));
@@ -180,7 +180,4 @@ internal sealed class OutageTimer(string path)
         }
         return string.Join("\n", lines);
     }
-    private static string Duration(TimeSpan elapsed) => elapsed.TotalMinutes < 1 ? "less than a minute"
-        : elapsed.TotalHours < 1 ? $"{elapsed.Minutes} min"
-        : $"{(long)elapsed.TotalHours} h {elapsed.Minutes} min";
 }
