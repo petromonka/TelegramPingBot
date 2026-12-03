@@ -6,7 +6,13 @@ internal sealed class OutageTimer(string path)
     private DateTimeOffset? firstMiss;
     private DateTimeOffset? observedRecovery;
     private readonly Coverage coverage = new(Path.Combine(Path.GetDirectoryName(path)!, "coverage.json"));
-    private static readonly TimeZoneInfo Kyiv = TimeZoneInfo.FindSystemTimeZoneById("Europe/Kyiv");
+    private static readonly TimeZoneInfo Kyiv = TimeZoneInfo.FindSystemTimeZoneById(
+        OperatingSystem.IsWindows() ? "FLE Standard Time" : "Europe/Kyiv");
+    private static readonly string[] MonthNames =
+    [
+        "січень", "лютий", "березень", "квітень", "травень", "червень",
+        "липень", "серпень", "вересень", "жовтень", "листопад", "грудень"
+    ];
 
     private List<Outage> history = File.Exists(path)
         ? JsonSerializer.Deserialize<List<Outage>>(File.ReadAllText(path))
@@ -131,13 +137,12 @@ internal sealed class OutageTimer(string path)
         var local = TimeZoneInfo.ConvertTime(now, Kyiv);
         var month = new DateTime(local.Year, local.Month, 1);
         var end = now;
-        var ukrainian = System.Globalization.CultureInfo.GetCultureInfo("uk-UA");
         while (end > cutoff)
         {
             var start = Midnight(month);
             var from = start < cutoff ? cutoff : start;
             if (from < end)
-                lines.Add($"{month.ToString("MMMM yyyy", ukrainian)} — {UADuration(Summary(from, end).Total)}");
+                lines.Add($"{MonthNames[month.Month - 1]} {month.Year} — {UADuration(Summary(from, end).Total)}");
             end = start;
             month = month.AddMonths(-1);
         }
