@@ -71,6 +71,13 @@ try
     Check(recovery!.Contains("Observed outage: 2 min") && recovery.Contains("Monitoring gap: 1 h 0 min"), "restart gap excluded from recovery");
     Check(second.Stats(midnight.AddMinutes(61)).Contains("Немає даних: 1 год 0 хв"), "monthly report identifies missing coverage");
     Check(second.Total(midnight.AddMinutes(61)).Contains("2 хв"), "annual total excludes monitoring gap");
+    var monthBoundary = new DateTimeOffset(2027, 1, 31, 22, 0, 0, TimeSpan.Zero);
+    var monthly = new OutageTimer(Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "months")).FullName, "outages.json"));
+    monthly.Observe(false, monthBoundary.AddMinutes(-1));
+    monthly.Observe(false, monthBoundary.AddSeconds(-55));
+    monthly.Observe(false, monthBoundary);
+    var monthlyReport = monthly.Total(monthBoundary.AddMinutes(1));
+    Check(monthlyReport.Contains("Загалом без світла: 2 хв") && monthlyReport.Contains("лютий 2027 — 1 хв\nсічень 2027 — 1 хв") && monthlyReport.Contains("грудень 2026 — 0 хв"), "monthly totals split ongoing outages at Kyiv midnight and include empty months");
     var timeline = second.Today(midnight.AddMinutes(61));
     Check(timeline.Contains("00:00–00:01 · без світла") && timeline.Contains("00:01–01:01 · немає даних"), "timeline splits outage at midnight and excludes missing coverage");
     Check(second.Status(true, midnight.AddMinutes(61)).Contains("перевірено о 01:01") && second.Status(true, midnight.AddMinutes(61)).Contains("00:01–01:01"), "fresh status shows Kyiv time and recent gap");
