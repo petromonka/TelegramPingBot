@@ -1,116 +1,93 @@
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using Telegram.Bot;
-using Telegram.Bot.Types.ReplyMarkups;
 using Telegram.Bot.Types.Enums;
-
-const int checkIntervalSeconds = 5;
-BotSettings settings;
-try
-{
-    settings = BotSettings.Load(Environment.CurrentDirectory);
-}
-catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
-{
-    Console.Error.WriteLine($"Configuration error: {ex.Message}");
-    Environment.ExitCode = 1;
-    return;
-}
-var internalAddress = settings.Address;
+using Telegram.Bot.Types.ReplyMarkups;
 
 using var shutdown = new CancellationTokenSource();
+using var termination = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+{
+    context.Cancel = true;
+    shutdown.Cancel();
+});
 Console.CancelKeyPress += (_, args) =>
 {
     args.Cancel = true;
     shutdown.Cancel();
 };
-var cancellationToken = shutdown.Token;
-var botClient = new TelegramBotClient(settings.Token);
-long? legacyChatId = long.TryParse(Environment.GetEnvironmentVariable("TELEGRAM_CHAT_ID"), out long id)
-    && id != 0 ? id : null;
-string subscriptionsPath = Path.Combine(AppContext.BaseDirectory, "subscriptions.json");
-SubscriptionService subscriptions;
-OutageTimer outageTimer;
+
 try
 {
-    outageTimer = new OutageTimer(Path.Combine(AppContext.BaseDirectory, "outages.json"));
+    var settings = BotSettings.Load(Environment.CurrentDirectory);
+    var client = new TelegramBotClient(settings.Token);
     var keyboard = new ReplyKeyboardMarkup(new KeyboardButton[][] {
         [SubscriptionService.StatusButton, SubscriptionService.TodayButton],
         [SubscriptionService.WeekButton, SubscriptionService.MonthButton],
         [SubscriptionService.TotalButton]
     }) { ResizeKeyboard = true, IsPersistent = true };
-    subscriptions = new SubscriptionService(subscriptionsPath, legacyChatId,
-        async () => outageTimer.Status(await PingAddress(internalAddress), DateTimeOffset.UtcNow),
-        async (chatId, message) =>
-            await botClient.SendMessage(chatId, message, replyMarkup: keyboard, cancellationToken: cancellationToken),
-        () => outageTimer.Stats(DateTimeOffset.UtcNow), () => outageTimer.Week(DateTimeOffset.UtcNow),
-        () => outageTimer.Today(DateTimeOffset.UtcNow), () => outageTimer.Total(DateTimeOffset.UtcNow));
-}
-catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-{
-    Console.Error.WriteLine($"Cannot load bot data from {AppContext.BaseDirectory}: {exception.Message}");
-    return;
-}
 
-Console.WriteLine($"Starting ping monitor. Subscriptions: {subscriptionsPath}");
-int offset = 0;
-DateTime nextCheck = DateTime.UtcNow;
-try
-{
-    while (!cancellationToken.IsCancellationRequested)
+    async Task<bool> PingDevice(CancellationToken token)
     {
+        using var ping = new Ping();
         try
         {
-            // Short long-poll keeps monitoring active even when no commands arrive.
-            var updates = await botClient.GetUpdates(offset: offset, timeout: 1,
-                allowedUpdates: [UpdateType.Message], cancellationToken: cancellationToken);
-            foreach (var update in updates)
-            {
-                if (update.Message is { Text: { } text } message && message.Chat.Type == ChatType.Private)
-                {
-                    try
-                    {
-                        await subscriptions.HandleCommand(message.Chat.Id, text);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                    catch (Exception exception)
-                    {
-                        Console.Error.WriteLine($"Could not process command for chat {message.Chat.Id}: {exception.GetType().Name}");
-                    }
-                }
-                offset = update.Id + 1;
-            }
+            var reply = await ping.SendPingAsync(settings.Address, TimeSpan.FromSeconds(5), cancellationToken: token);
+            return reply.Status == IPStatus.Success;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception exception)
-        {
-            Console.Error.WriteLine($"Telegram polling failed: {exception.GetType().Name}. Retrying in five seconds.");
-            await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
-        }
-
-        if (DateTime.UtcNow >= nextCheck)
-        {
-            bool isAlive = await PingAddress(internalAddress);
-            var notification = outageTimer.Observe(isAlive, DateTimeOffset.UtcNow);
-            if (notification is not null)
-                await subscriptions.Broadcast(notification, cancellationToken);
-            else if (isAlive)
-                Console.WriteLine($"{DateTime.Now}: {internalAddress} is reachable.");
-            nextCheck = DateTime.UtcNow.AddSeconds(checkIntervalSeconds);
-        }
+        catch (PingException) { return false; }
     }
+
+    var directory = AppContext.BaseDirectory;
+    var timer = new OutageTimer(Path.Combine(directory, "outages.json"));
+    long.TryParse(Environment.GetEnvironmentVariable("TELEGRAM_CHAT_ID"), out var legacyId);
+    var subscriptions = new SubscriptionService(Path.Combine(directory, "subscriptions.json"),
+        legacyId, timer, PingDevice, (chat, text, token) =>
+            client.SendMessage(chat, text, replyMarkup: keyboard, cancellationToken: token));
+
+    Console.WriteLine($"Monitoring {settings.Address} for {subscriptions.Subscribers.Count} subscribers.");
+    var monitor = new DeviceMonitor(timer, subscriptions, PingDevice);
+    await monitor.Run(token => Poll(client, subscriptions, token), shutdown.Token);
 }
-catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
 {
     Console.WriteLine("Monitor stopped.");
 }
-
-static async Task<bool> PingAddress(System.Net.IPAddress address)
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or FormatException)
 {
-    try
+    Console.Error.WriteLine($"Cannot run monitor: {ex.Message}");
+    Environment.ExitCode = 1;
+}
+
+static async Task Poll(TelegramBotClient client, SubscriptionService subscriptions, CancellationToken token)
+{
+    int offset = 0;
+    while (!token.IsCancellationRequested)
     {
-        using var ping = new Ping();
-        PingReply reply = await ping.SendPingAsync(address, 5000);
-        return reply.Status == IPStatus.Success;
+        Telegram.Bot.Types.Update[] updates;
+        try
+        {
+            updates = await client.GetUpdates(offset: offset, timeout: 30,
+                allowedUpdates: [UpdateType.Message], cancellationToken: token);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"Telegram polling failed: {ex.GetType().Name}. Retrying in five seconds.");
+            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            continue;
+        }
+
+        foreach (var update in updates)
+        {
+            token.ThrowIfCancellationRequested();
+            if (update.Message is { Text: { } text, Chat.Type: ChatType.Private } message)
+            {
+                try { await subscriptions.HandleCommand(message.Chat.Id, text, token); }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"Could not process command for chat {message.Chat.Id}: {ex.GetType().Name}");
+                }
+            }
+            offset = update.Id + 1;
+        }
     }
-    catch (PingException) { return false; }
 }

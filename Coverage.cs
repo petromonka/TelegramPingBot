@@ -1,30 +1,22 @@
-using System.Text.Json;
+internal sealed record Gap(DateTimeOffset Start, DateTimeOffset End);
 
-internal sealed class Coverage(string path)
+internal sealed record Coverage(DateTimeOffset? Last, IReadOnlyList<Gap> Gaps)
 {
-    internal sealed record Gap(DateTimeOffset Start, DateTimeOffset End);
-    private sealed record Snapshot(DateTimeOffset? Last, List<Gap> Gaps);
-    private Snapshot saved = File.Exists(path)
-        ? JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(path)) ?? throw new JsonException("Invalid monitoring checkpoint")
-        : new(null, []);
-    private DateTimeOffset? last;
-    public IReadOnlyList<Gap> Gaps => saved.Gaps;
-
-    public bool Observe(DateTimeOffset now)
+    public Coverage Checkpoint(DateTimeOffset? previous, DateTimeOffset now, out bool interrupted)
     {
-        var previous = last ?? saved.Last;
-        bool gap = previous.HasValue && now - previous.Value > TimeSpan.FromSeconds(90);
-        if (gap || saved.Last is null || now - saved.Last >= TimeSpan.FromMinutes(1))
-        {
-            var gaps = saved.Gaps.Where(g => g.End > now.AddYears(-1)).ToList();
-            if (gap) gaps.Add(new(previous!.Value, now));
-            var updated = new Snapshot(now, gaps);
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(updated));
-            File.Move(path + ".tmp", path, true);
-            saved = updated;
-        }
-        last = now;
-        return gap;
+        interrupted = now - previous > TimeSpan.FromSeconds(90);
+        if (interrupted)
+            return new(now, [.. Retained(now), new Gap(previous!.Value, now)]);
+
+        return Last is null || now - Last >= TimeSpan.FromMinutes(1)
+            ? new(now, Retained(now)) : this;
+    }
+
+    private IReadOnlyList<Gap> Retained(DateTimeOffset now)
+    {
+        var cutoff = now.AddYears(-1);
+        return Gaps.Count > 0 && Gaps[0].End <= cutoff
+            ? Gaps.Where(g => g.End > cutoff).ToArray() : Gaps;
     }
 
     public TimeSpan Unknown(DateTimeOffset start, DateTimeOffset end)
