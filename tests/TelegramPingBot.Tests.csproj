@@ -6,8 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../OutageTimer.cs" Link="OutageTimer.cs" />
-    <Compile Include="../Coverage.cs" Link="Coverage.cs" />
-    <Compile Include="../SubscriptionService.cs" Link="SubscriptionService.cs" />
+    <ProjectReference Include="../TelegramPingBot.csproj" />
   </ItemGroup>
 </Project>

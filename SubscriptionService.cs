@@ -1,45 +1,35 @@
-using System.Text.Json;
+using System.Collections.Immutable;
 
-public sealed class SubscriptionService
+internal sealed class SubscriptionService
 {
-    private readonly string path;
     public const string StatusButton = "💡 Чи є світло?";
     public const string TodayButton = "🕒 Сьогодні";
     public const string WeekButton = "📅 За тиждень";
     public const string MonthButton = "📊 За місяць";
     public const string TotalButton = "⏱ Загалом без світла";
-    private readonly Func<string> total;
-    private readonly Func<Task<string>> checkStatus;
-    private readonly Func<string> today;
-    private readonly Func<string> stats;
-    private readonly Func<string> week;
-    private readonly Func<long, string, Task> send;
-    private HashSet<long> chats;
 
-    // Called serially by the polling loop, so updates and broadcasts cannot race.
-    public SubscriptionService(string path, long? legacyChatId,
-        Func<Task<string>> checkStatus, Func<long, string, Task> send, Func<string> stats, Func<string> week, Func<string> today, Func<string> total)
+    private readonly string path;
+    private readonly OutageTimer timer;
+    private readonly Func<CancellationToken, Task<bool>> ping;
+    private readonly Func<long, string, CancellationToken, Task> send;
+    private readonly TimeProvider clock;
+    private volatile ImmutableHashSet<long> chats;
+
+    public SubscriptionService(string path, long? legacyChatId, OutageTimer timer,
+        Func<CancellationToken, Task<bool>> ping, Func<long, string, CancellationToken, Task> send,
+        TimeProvider? clock = null)
     {
         this.path = path;
-        this.checkStatus = checkStatus;
+        this.timer = timer;
+        this.ping = ping;
         this.send = send;
-        this.stats = stats;
-        this.week = week;
-        this.today = today;
-        this.total = total;
-        if (File.Exists(path))
-        {
-            chats = JsonSerializer.Deserialize<HashSet<long>>(File.ReadAllText(path))
-                ?? throw new JsonException("Subscription file must contain an array of chat IDs.");
-        }
-        else
-        {
-            chats = legacyChatId is { } id && id != 0 ? [id] : [];
-            Save(chats);
-        }
+        this.clock = clock ?? TimeProvider.System;
+        var initial = legacyChatId is { } id && id != 0 ? ImmutableHashSet.Create(id) : ImmutableHashSet<long>.Empty;
+        chats = JsonFile.Read(path, initial);
+        if (!File.Exists(path)) JsonFile.Save(path, chats);
     }
 
-    public async Task HandleCommand(long chatId, string text)
+    public async Task HandleCommand(long chatId, string text, CancellationToken token = default)
     {
         var command = text.Trim() switch
         {
@@ -51,42 +41,47 @@ public sealed class SubscriptionService
             var input => input.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                 .FirstOrDefault()?.Split('@')[0].ToLowerInvariant()
         };
-        switch (command)
+        if (command is "/start" or "/stop")
         {
-            case "/start":
-                ChangeSubscription(chatId, subscribe: true);
-                await send(chatId, "Сповіщення увімкнено.\n" + await checkStatus());
-                break;
-            case "/stop":
-                ChangeSubscription(chatId, subscribe: false);
-                await send(chatId, "Сповіщення вимкнено. Щоб увімкнути знову, надішли /start.");
-                break;
-            case "/status":
-                await send(chatId, await checkStatus());
-                break;
-            case "/today":
-                await send(chatId, today());
-                break;
-            case "/stats":
-                await send(chatId, stats());
-                break;
-            case "/total":
-                await send(chatId, total());
-                break;
-            case "/week":
-                await send(chatId, week());
-                break;
-            default:
-                await send(chatId, "Обери кнопку нижче. Команди: /status, /today, /week, /stats, /total. Сповіщення: /start або /stop.");
-                break;
+            var updated = command == "/start" ? chats.Add(chatId) : chats.Remove(chatId);
+            if (updated != chats)
+            {
+                JsonFile.Save(path, updated);
+                chats = updated;
+            }
+        }
+
+        var reports = timer.Reports;
+        var now = clock.GetUtcNow();
+        var reply = command switch
+        {
+            "/start" => "Сповіщення увімкнено.\n" + await Status(),
+            "/stop" => "Сповіщення вимкнено. Щоб увімкнути знову, надішли /start.",
+            "/status" => await Status(),
+            "/today" => reports.Today(now),
+            "/stats" => reports.Stats(now),
+            "/total" => reports.Total(now),
+            "/week" => reports.Week(now),
+            _ => "Обери кнопку нижче. Команди: /status, /today, /week, /stats, /total. Сповіщення: /start або /stop."
+        };
+        await send(chatId, reply, token);
+
+        async Task<string> Status()
+        {
+            var reachable = await ping(token);
+            return timer.Reports.Status(reachable, clock.GetUtcNow());
         }
     }
 
-    public async Task Broadcast(string message, CancellationToken cancellationToken = default)
+    public ImmutableHashSet<long> Subscribers => chats;
+
+    public async Task Broadcast(string message, IEnumerable<long> recipients, CancellationToken cancellationToken = default)
     {
-        foreach (long chatId in chats)
+        foreach (long chatId in recipients)
         {
-            try { await send(chatId, message); }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!chats.Contains(chatId)) continue;
+            try { await send(chatId, message, cancellationToken); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception exception)
             {
@@ -95,20 +90,4 @@ public sealed class SubscriptionService
         }
     }
 
-    private void ChangeSubscription(long chatId, bool subscribe)
-    {
-        var updated = new HashSet<long>(chats);
-        bool changed = subscribe ? updated.Add(chatId) : updated.Remove(chatId);
-        if (!changed) return;
-        Save(updated);
-        chats = updated;
-    }
-
-    private void Save(HashSet<long> updated)
-    {
-        // Replace only after writing succeeds; keep the previous file on failure.
-        string temporaryPath = path + ".tmp";
-        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(updated));
-        File.Move(temporaryPath, path, overwrite: true);
-    }
 }
